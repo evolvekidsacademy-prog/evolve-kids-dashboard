@@ -2018,7 +2018,7 @@ export default function App() {
       setShowAddStaffModal(false);
       resetNewStaff();
       await loadAcademyData(currentRole, profile, session.user.id);
-      triggerToast(`Staff account created for ${fullName}. Share the sign-in credentials securely.`);
+      triggerToast(`Staff login and profile created for ${fullName}. Share the sign-in credentials securely.`);
     } catch (error) {
       triggerToast(`Unable to add staff: ${error instanceof Error ? error.message : 'Unexpected server error.'}`);
     } finally {
@@ -3579,7 +3579,7 @@ export default function App() {
             <div className="flex items-center justify-between mb-4">
               <div>
                 <h3 id="add-staff-title" className="text-lg font-extrabold text-slate-900">Add Staff Member</h3>
-                <p className="text-xs text-slate-500 mt-1">Create the staff sign-in account directly. No invitation email will be sent.</p>
+                <p className="text-xs text-slate-500 mt-1">Creates the sign-in account and its staff profile. No invitation email will be sent.</p>
               </div>
               <button
                 type="button"

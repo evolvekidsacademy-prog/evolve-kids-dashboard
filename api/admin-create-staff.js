@@ -116,7 +116,8 @@ export default async function handler(req, res) {
     return respond(res, 500, {
       error: cleanupError
         ? 'The account was created, but its staff profile could not be saved or cleaned up. Contact an administrator before retrying.'
-        : 'The staff profile could not be saved; the incomplete account was removed.'
+        : 'The staff profile could not be saved; the incomplete account was removed. Apply the server-role profile privilege migrations before retrying.',
+      diagnosticCode: staffProfileError.code || 'UNKNOWN'
     });
   }
 
