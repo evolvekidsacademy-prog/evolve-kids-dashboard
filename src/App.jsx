@@ -732,6 +732,12 @@ export default function App() {
   const [showAddStudentModal, setShowAddStudentModal] = useState(false);
   const [showAddStaffModal, setShowAddStaffModal] = useState(false);
   const [staffCreateLoading, setStaffCreateLoading] = useState(false);
+  const [studentAccountCreateLoading, setStudentAccountCreateLoading] = useState(false);
+  const [linkStudentLoading, setLinkStudentLoading] = useState(false);
+  const [linkingStudent, setLinkingStudent] = useState(null);
+  const [linkingAccountMode, setLinkingAccountMode] = useState('existing');
+  const [linkingProfileId, setLinkingProfileId] = useState('');
+  const [newLinkProfile, setNewLinkProfile] = useState({ email: '', password: '', confirmPassword: '' });
   const [newStaff, setNewStaff] = useState({ fullName: '', email: '', password: '', confirmPassword: '' });
 
   // Attendance Tab State
@@ -746,7 +752,11 @@ export default function App() {
   // New Student Form State
   const [newStudent, setNewStudent] = useState({
     name: '',
+    accountMode: 'none',
     userId: '',
+    loginEmail: '',
+    loginPassword: '',
+    confirmLoginPassword: '',
     level: '',
     trainerId: '',
     batchId: '',
@@ -1123,6 +1133,17 @@ export default function App() {
     if (currentRole === 'student') return students.filter((student) => student.userId === session.user.id);
     return [];
   }, [currentRole, session, students]);
+
+  const linkedStudentUserIds = useMemo(
+    () => new Set(students.map((student) => student.userId).filter(Boolean)),
+    [students]
+  );
+  const availableStudentProfiles = useMemo(
+    () => profilesList.filter((userProfile) =>
+      normalizeRole(userProfile.role) === 'student' && !linkedStudentUserIds.has(userProfile.id)
+    ),
+    [linkedStudentUserIds, profilesList]
+  );
 
   // Derived Metrics
   const stats = useMemo(() => {
@@ -1639,7 +1660,10 @@ export default function App() {
 
   const handleAddStudentSubmit = async (e) => {
     e.preventDefault();
-    if (!newStudent.name.trim() || currentRole !== 'admin' || !supabase || !session) {
+    const fullName = newStudent.name.trim();
+    const email = newStudent.loginEmail.trim().toLowerCase();
+    const password = newStudent.loginPassword;
+    if (!fullName || !newStudent.level.trim() || currentRole !== 'admin' || !supabase || !session?.access_token) {
       triggerToast('Only an administrator can save student enrollments.');
       return;
     }
@@ -1647,68 +1671,263 @@ export default function App() {
     const isUuid = (val) =>
       typeof val === 'string' &&
       /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(val);
+    if (newStudent.accountMode === 'create') {
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+        triggerToast('Enter a valid student login email address.');
+        return;
+      }
+      if (password.length < 8 || password.length > 128) {
+        triggerToast('Student password must be between 8 and 128 characters.');
+        return;
+      }
+      if (password !== newStudent.confirmLoginPassword) {
+        triggerToast('The student passwords do not match.');
+        return;
+      }
+    }
+
     const assignedTrainer = staff.find(
       (member) => member.id === newStudent.trainerId && normalizeRole(member.role) === 'staff'
     );
     const assignedBatch = batches.find(
       (batch) => batch.id === newStudent.batchId && batch.trainerId === newStudent.trainerId
     );
-    const linkedStudent = !newStudent.userId || profilesList.some(
-      (userProfile) => userProfile.id === newStudent.userId && normalizeRole(userProfile.role) === 'student'
-    );
+    const selectedProfile = newStudent.accountMode === 'existing'
+      ? availableStudentProfiles.find((userProfile) => userProfile.id === newStudent.userId)
+      : null;
+    const linkedStudent = newStudent.accountMode === 'none'
+      || newStudent.accountMode === 'create'
+      || (newStudent.accountMode === 'existing' && Boolean(selectedProfile));
     if (!assignedTrainer || !assignedBatch || !linkedStudent) {
       triggerToast('Choose a valid student account, trainer, and class assignment.');
       return;
     }
 
-    const payload = {
-      full_name: newStudent.name.trim(),
-      user_id: isUuid(newStudent.userId) ? newStudent.userId : null,
-      parent_phone: newStudent.parentPhone.trim() || null,
-      abacus_level: newStudent.level,
-      batch_id: isUuid(newStudent.batchId) ? newStudent.batchId : null,
-      trainer_id: isUuid(newStudent.trainerId) ? newStudent.trainerId : null,
-      sessions_completed: 0,
-      monthly_fee: newStudent.monthlyFee === '' ? null : Number(newStudent.monthlyFee),
-      fee_status: 'Pending'
-    };
-
-    const { data, error } = await supabase.from('students').insert(payload).select().single();
-    if (error) {
-      triggerToast(`Unable to save student: ${error.message}`);
+    const monthlyFee = newStudent.monthlyFee === '' ? null : Number(newStudent.monthlyFee);
+    if (monthlyFee != null && (!Number.isFinite(monthlyFee) || monthlyFee < 0)) {
+      triggerToast('Enter a valid non-negative monthly fee.');
       return;
     }
 
-    const created = {
-      id: data.id,
-      userId: data.user_id || null,
-      name: data.full_name || '',
-      level: data.abacus_level || '',
-      trainerId: data.trainer_id || null,
-      batchId: data.batch_id || null,
-      sessionsCompleted: data.sessions_completed ?? 0,
-      totalCycleSessions: data.total_cycle_sessions ?? null,
-      attendanceRate: data.attendance_rate ?? null,
-      monthlyFee: data.monthly_fee == null ? null : Number(data.monthly_fee),
-      feeStatus: data.fee_status || '',
-      paymentMode: data.payment_mode || '',
-      lastPaidDate: data.last_paid_date || '',
-      parentPhone: data.parent_phone || ''
-    };
+    setStudentAccountCreateLoading(true);
+    let createdAccount = null;
+    try {
+      let linkedUserId = selectedProfile?.id || null;
+      if (newStudent.accountMode === 'create') {
+        const response = await fetch('/api/admin-create-student', {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${session.access_token}`,
+            'Content-Type': 'application/json'
+          },
+          body: JSON.stringify({ fullName, email, password })
+        });
+        const result = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(result.error || `Student account creation failed (HTTP ${response.status}).`);
+        createdAccount = result;
+        linkedUserId = result.id;
+        setProfilesList((prev) => [
+          ...prev.filter((userProfile) => userProfile.id !== result.id),
+          { id: result.id, email: result.email, full_name: result.fullName || fullName, role: 'student' }
+        ]);
+      }
 
-    setStudents((prev) => [created, ...prev]);
-    setIsUsingLiveDb(true);
-    setShowAddStudentModal(false);
-    setNewStudent({
-      name: '',
-      userId: '',
-      level: '',
-      trainerId: '',
-      batchId: '',
-      monthlyFee: '',
-      parentPhone: ''
-    });
-    triggerToast(`${created.name} saved.`);
+      const payload = {
+        full_name: fullName,
+        user_id: isUuid(linkedUserId) ? linkedUserId : null,
+        parent_phone: newStudent.parentPhone.trim() || null,
+        abacus_level: newStudent.level.trim(),
+        batch_id: isUuid(newStudent.batchId) ? newStudent.batchId : null,
+        trainer_id: isUuid(newStudent.trainerId) ? newStudent.trainerId : null,
+        sessions_completed: 0,
+        monthly_fee: monthlyFee,
+        fee_status: 'Pending'
+      };
+
+      const { data, error } = await supabase.from('students').insert(payload).select().single();
+      if (error) {
+        if (createdAccount) {
+          setNewStudent((prev) => ({
+            ...prev,
+            accountMode: 'existing',
+            userId: createdAccount.id,
+            loginPassword: '',
+            confirmLoginPassword: ''
+          }));
+          triggerToast(`Student login was created, but enrollment failed: ${error.message}. Retry enrollment and link the existing account.`);
+        } else {
+          triggerToast(`Unable to save student: ${error.message}`);
+        }
+        return;
+      }
+
+      const created = {
+        id: data.id,
+        userId: data.user_id || null,
+        name: data.full_name || '',
+        level: data.abacus_level || '',
+        trainerId: data.trainer_id || null,
+        batchId: data.batch_id || null,
+        sessionsCompleted: data.sessions_completed ?? 0,
+        totalCycleSessions: data.total_cycle_sessions ?? null,
+        attendanceRate: data.attendance_rate ?? null,
+        monthlyFee: data.monthly_fee == null ? null : Number(data.monthly_fee),
+        feeStatus: data.fee_status || '',
+        paymentMode: data.payment_mode || '',
+        lastPaidDate: data.last_paid_date || '',
+        parentPhone: data.parent_phone || ''
+      };
+
+      setStudents((prev) => [created, ...prev]);
+      setIsUsingLiveDb(true);
+      setShowAddStudentModal(false);
+      setNewStudent({
+        name: '',
+        accountMode: 'none',
+        userId: '',
+        loginEmail: '',
+        loginPassword: '',
+        confirmLoginPassword: '',
+        level: '',
+        trainerId: '',
+        batchId: '',
+        monthlyFee: '',
+        parentPhone: ''
+      });
+      triggerToast(
+        createdAccount
+          ? `Student enrollment and login created for ${created.name}. Share the initial password securely.`
+          : `${created.name} saved.`
+      );
+    } catch (error) {
+      if (createdAccount) {
+        setNewStudent((prev) => ({
+          ...prev,
+          accountMode: 'existing',
+          userId: createdAccount.id,
+          loginPassword: '',
+          confirmLoginPassword: ''
+        }));
+        triggerToast(
+          `Student login was created, but enrollment could not be completed: ${error instanceof Error ? error.message : 'Unexpected server error.'}. Retry enrollment and link the existing account.`
+        );
+      } else {
+        triggerToast(`Unable to save student: ${error instanceof Error ? error.message : 'Unexpected server error.'}`);
+      }
+    } finally {
+      setStudentAccountCreateLoading(false);
+    }
+  };
+
+  const handleLinkStudentProfile = async (e) => {
+    e.preventDefault();
+    if (
+      currentRole !== 'admin' ||
+      !session?.access_token ||
+      !linkingStudent?.id ||
+      !supabase
+    ) {
+      triggerToast('Choose a student and an unlinked student login account.');
+      return;
+    }
+
+    const email = newLinkProfile.email.trim().toLowerCase();
+    if (linkingAccountMode === 'existing' && !linkingProfileId) {
+      triggerToast('Select an existing student login account.');
+      return;
+    }
+    if (linkingAccountMode === 'create') {
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+        triggerToast('Enter a valid student login email address.');
+        return;
+      }
+      if (newLinkProfile.password.length < 8 || newLinkProfile.password.length > 128) {
+        triggerToast('Student password must be between 8 and 128 characters.');
+        return;
+      }
+      if (newLinkProfile.password !== newLinkProfile.confirmPassword) {
+        triggerToast('The student passwords do not match.');
+        return;
+      }
+    }
+
+    setLinkStudentLoading(true);
+    let createdProfile = null;
+    try {
+      let userId = linkingProfileId;
+      if (linkingAccountMode === 'create') {
+        const createResponse = await fetch('/api/admin-create-student', {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${session.access_token}`,
+            'Content-Type': 'application/json'
+          },
+          body: JSON.stringify({
+            fullName: linkingStudent.name,
+            email,
+            password: newLinkProfile.password
+          })
+        });
+        const createResult = await createResponse.json().catch(() => ({}));
+        if (!createResponse.ok) {
+          throw new Error(createResult.error || `Student account creation failed (HTTP ${createResponse.status}).`);
+        }
+        createdProfile = createResult;
+        userId = createResult.id;
+        setProfilesList((prev) => [
+          ...prev.filter((userProfile) => userProfile.id !== createResult.id),
+          {
+            id: createResult.id,
+            email: createResult.email,
+            full_name: createResult.fullName || linkingStudent.name,
+            role: 'student'
+          }
+        ]);
+      }
+
+      const response = await fetch('/api/admin-link-student-profile', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${session.access_token}`,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({ studentId: linkingStudent.id, userId })
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        const message = result.error || `Student profile linking failed (HTTP ${response.status}).`;
+        if (createdProfile) {
+          setLinkingAccountMode('existing');
+          setLinkingProfileId(createdProfile.id);
+          setNewLinkProfile({ email: '', password: '', confirmPassword: '' });
+          triggerToast(`Student login was created, but linking failed: ${message}. Retry using the existing account option.`);
+          return;
+        }
+        throw new Error(message);
+      }
+
+      setStudents((prev) => prev.map((student) =>
+        student.id === result.studentId ? { ...student, userId: result.userId } : student
+      ));
+      setLinkingStudent(null);
+      setLinkingAccountMode('existing');
+      setLinkingProfileId('');
+      setNewLinkProfile({ email: '', password: '', confirmPassword: '' });
+      triggerToast(`${result.fullName || linkingStudent.name} is now linked to ${result.email || 'the student login'}.`);
+    } catch (error) {
+      if (createdProfile) {
+        setLinkingAccountMode('existing');
+        setLinkingProfileId(createdProfile.id);
+        setNewLinkProfile({ email: '', password: '', confirmPassword: '' });
+        triggerToast(
+          `Student login was created, but linking could not be completed: ${error instanceof Error ? error.message : 'Unexpected server error.'}. Retry using the existing account option.`
+        );
+      } else {
+        triggerToast(`Unable to link student account: ${error instanceof Error ? error.message : 'Unexpected server error.'}`);
+      }
+    } finally {
+      setLinkStudentLoading(false);
+    }
   };
 
   const resetNewStaff = () => setNewStaff({ fullName: '', email: '', password: '', confirmPassword: '' });
@@ -2711,6 +2930,7 @@ export default function App() {
                       <th className="py-3.5 px-4">Assigned Trainer</th>
                       <th className="py-3.5 px-4">Session Progress</th>
                       {currentRole === 'admin' && <th className="py-3.5 px-4">Fee Status</th>}
+                      {currentRole === 'admin' && <th className="py-3.5 px-4">Login Account</th>}
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 text-sm">
@@ -2718,6 +2938,7 @@ export default function App() {
                       const pct = stu.totalCycleSessions
                         ? Math.min(100, Math.round((stu.sessionsCompleted / stu.totalCycleSessions) * 100))
                         : null;
+                      const linkedProfile = profilesList.find((userProfile) => userProfile.id === stu.userId);
                       return (
                         <tr key={stu.id} className="hover:bg-slate-50/70 transition">
                           <td className="py-3.5 px-4">
@@ -2770,12 +2991,37 @@ export default function App() {
                               {stu.monthlyFee == null ? '' : ` (₹${Number(stu.monthlyFee).toLocaleString('en-IN')})`}
                             </span>
                           </td>}
+                          {currentRole === 'admin' && (
+                            <td className="py-3.5 px-4">
+                              {stu.userId ? (
+                                <span className="text-xs font-semibold text-emerald-700">
+                                  {linkedProfile?.email || 'Login linked'}
+                                </span>
+                              ) : (
+                                <div className="flex flex-col items-start gap-1">
+                                  <span className="text-xs text-slate-500">No login linked</span>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setLinkingStudent({ id: stu.id, name: stu.name });
+                                      setLinkingAccountMode('existing');
+                                      setLinkingProfileId('');
+                                      setNewLinkProfile({ email: '', password: '', confirmPassword: '' });
+                                    }}
+                                    className="text-xs font-bold text-indigo-700 hover:text-indigo-900 cursor-pointer"
+                                  >
+                                    Link or create login
+                                  </button>
+                                </div>
+                              )}
+                            </td>
+                          )}
                         </tr>
                       );
                     })}
                     {filteredStudents.length === 0 && (
                       <tr>
-                        <td colSpan={currentRole === 'admin' ? 5 : 4} className="py-8 text-center text-sm text-slate-500">
+                        <td colSpan={currentRole === 'admin' ? 6 : 4} className="py-8 text-center text-sm text-slate-500">
                           No assigned students match these filters.
                         </td>
                       </tr>
@@ -3368,8 +3614,12 @@ export default function App() {
               <h3 className="text-lg font-extrabold text-slate-900">Enroll New Abacus Student</h3>
               <button
                 type="button"
-                onClick={() => setShowAddStudentModal(false)}
-                className="p-1.5 rounded-lg text-slate-400 hover:bg-slate-100 cursor-pointer"
+                onClick={() => {
+                  if (studentAccountCreateLoading) return;
+                  setShowAddStudentModal(false);
+                }}
+                disabled={studentAccountCreateLoading}
+                className="p-1.5 rounded-lg text-slate-400 hover:bg-slate-100 disabled:opacity-50 cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -3400,15 +3650,36 @@ export default function App() {
                 />
               </div>
 
-              {profilesList.length > 0 && (
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">Student Login</label>
+                <select
+                  value={newStudent.accountMode}
+                  onChange={(e) => setNewStudent({
+                    ...newStudent,
+                    accountMode: e.target.value,
+                    userId: ''
+                  })}
+                  className="w-full px-3 py-2 text-sm border border-slate-200 rounded-xl outline-none focus:border-indigo-500"
+                >
+                  <option value="none">No login account (roster only)</option>
+                  <option value="existing">Link an existing student account</option>
+                  <option value="create">Create a new student login</option>
+                </select>
+                {newStudent.accountMode === 'none' && (
+                  <p className="mt-1 text-[11px] text-slate-500">
+                    You can add a login later. The student will be managed by admin/staff for now.
+                  </p>
+                )}
+              </div>
+
+              {newStudent.accountMode === 'existing' && (
                 <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">
-                    Link Student Login Account (Optional)
-                  </label>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">Existing Student Account</label>
                   <select
+                    required
                     value={newStudent.userId}
                     onChange={(e) => {
-                      const selectedProfile = profilesList.find((p) => p.id === e.target.value);
+                      const selectedProfile = availableStudentProfiles.find((item) => item.id === e.target.value);
                       setNewStudent({
                         ...newStudent,
                         userId: e.target.value,
@@ -3417,16 +3688,65 @@ export default function App() {
                     }}
                     className="w-full px-3 py-2 text-sm border border-slate-200 rounded-xl outline-none focus:border-indigo-500"
                   >
-                    <option value="">-- Not linked yet (Admin/Staff managed) --</option>
-                    {profilesList
-                      .filter((p) => p.role === 'student')
-                      .map((p) => (
-                        <option key={p.id} value={p.id}>
-                          {p.full_name || p.email} ({p.email})
-                        </option>
-                      ))}
+                    <option value="">Select an unlinked student account</option>
+                    {availableStudentProfiles.map((userProfile) => (
+                      <option key={userProfile.id} value={userProfile.id}>
+                        {userProfile.full_name || userProfile.email} ({userProfile.email})
+                      </option>
+                    ))}
                   </select>
+                  {availableStudentProfiles.length === 0 && (
+                    <p className="mt-1 text-[11px] text-amber-700">
+                      No unlinked student accounts found. Choose “Create a new student login” or enroll without a login.
+                    </p>
+                  )}
                 </div>
+              )}
+
+              {newStudent.accountMode === 'create' && (
+                <>
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">Student Login Email</label>
+                    <input
+                      type="email"
+                      required
+                      autoComplete="email"
+                      value={newStudent.loginEmail}
+                      onChange={(e) => setNewStudent({ ...newStudent, loginEmail: e.target.value })}
+                      placeholder="student@example.com"
+                      className="w-full px-3.5 py-2 text-sm border border-slate-200 rounded-xl outline-none focus:border-indigo-500"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">Initial Password</label>
+                    <input
+                      type="password"
+                      required
+                      minLength={8}
+                      maxLength={128}
+                      autoComplete="new-password"
+                      value={newStudent.loginPassword}
+                      onChange={(e) => setNewStudent({ ...newStudent, loginPassword: e.target.value })}
+                      className="w-full px-3.5 py-2 text-sm border border-slate-200 rounded-xl outline-none focus:border-indigo-500"
+                    />
+                    <p className="mt-1 text-[11px] text-slate-500">
+                      Use a unique temporary password and share it securely.
+                    </p>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">Confirm Initial Password</label>
+                    <input
+                      type="password"
+                      required
+                      minLength={8}
+                      maxLength={128}
+                      autoComplete="new-password"
+                      value={newStudent.confirmLoginPassword}
+                      onChange={(e) => setNewStudent({ ...newStudent, confirmLoginPassword: e.target.value })}
+                      className="w-full px-3.5 py-2 text-sm border border-slate-200 rounded-xl outline-none focus:border-indigo-500"
+                    />
+                  </div>
+                </>
               )}
 
               <div className="grid grid-cols-2 gap-3">
@@ -3488,16 +3808,164 @@ export default function App() {
               <div className="pt-2 flex justify-end gap-2">
                 <button
                   type="button"
-                  onClick={() => setShowAddStudentModal(false)}
-                  className="px-4 py-2 rounded-xl text-xs font-bold text-slate-600 hover:bg-slate-100 cursor-pointer"
+                  onClick={() => {
+                    if (studentAccountCreateLoading) return;
+                    setShowAddStudentModal(false);
+                  }}
+                  disabled={studentAccountCreateLoading}
+                  className="px-4 py-2 rounded-xl text-xs font-bold text-slate-600 hover:bg-slate-100 disabled:opacity-50 cursor-pointer"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2 rounded-xl text-xs font-bold bg-indigo-600 hover:bg-indigo-700 text-white shadow-sm cursor-pointer"
+                  disabled={studentAccountCreateLoading}
+                  className="px-5 py-2 rounded-xl text-xs font-bold bg-indigo-600 hover:bg-indigo-700 text-white shadow-sm disabled:opacity-50 cursor-pointer"
                 >
-                  Confirm Enrollment
+                  {studentAccountCreateLoading ? 'Saving student…' : 'Confirm Enrollment'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {linkingStudent && currentRole === 'admin' && (
+        <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200">
+            <div className="flex items-center justify-between mb-4">
+              <div>
+                <h3 className="text-lg font-extrabold text-slate-900">Link Student Login</h3>
+                <p className="text-xs text-slate-500 mt-1">{linkingStudent.name}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  if (linkStudentLoading) return;
+                  setLinkingStudent(null);
+                  setLinkingAccountMode('existing');
+                  setLinkingProfileId('');
+                  setNewLinkProfile({ email: '', password: '', confirmPassword: '' });
+                }}
+                disabled={linkStudentLoading}
+                aria-label="Close link student profile form"
+                className="p-1.5 rounded-lg text-slate-400 hover:bg-slate-100 disabled:opacity-50 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleLinkStudentProfile} className="space-y-4">
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">Student Login</label>
+                <select
+                  value={linkingAccountMode}
+                  onChange={(e) => {
+                    setLinkingAccountMode(e.target.value);
+                    setLinkingProfileId('');
+                  }}
+                  disabled={linkStudentLoading}
+                  className="w-full px-3 py-2 text-sm border border-slate-200 rounded-xl outline-none focus:border-indigo-500 disabled:bg-slate-50"
+                >
+                  <option value="existing">Link an existing student account</option>
+                  <option value="create">Create a new student login</option>
+                </select>
+              </div>
+
+              {linkingAccountMode === 'existing' && (
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">Existing Student Account</label>
+                  <select
+                    required
+                    value={linkingProfileId}
+                    onChange={(e) => setLinkingProfileId(e.target.value)}
+                    disabled={linkStudentLoading}
+                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-xl outline-none focus:border-indigo-500 disabled:bg-slate-50"
+                  >
+                    <option value="">Select an unlinked student profile</option>
+                    {availableStudentProfiles.map((userProfile) => (
+                      <option key={userProfile.id} value={userProfile.id}>
+                        {userProfile.full_name || userProfile.email} ({userProfile.email})
+                      </option>
+                    ))}
+                  </select>
+                  {availableStudentProfiles.length === 0 && (
+                    <p className="mt-2 text-xs text-amber-700">
+                      No unlinked accounts are available. Choose “Create a new student login” to set one up for this student.
+                    </p>
+                  )}
+                </div>
+              )}
+
+              {linkingAccountMode === 'create' && (
+                <>
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">Student Login Email</label>
+                    <input
+                      type="email"
+                      required
+                      autoComplete="email"
+                      maxLength={254}
+                      value={newLinkProfile.email}
+                      onChange={(e) => setNewLinkProfile({ ...newLinkProfile, email: e.target.value })}
+                      disabled={linkStudentLoading}
+                      placeholder="student@example.com"
+                      className="w-full px-3.5 py-2 text-sm border border-slate-200 rounded-xl outline-none focus:border-indigo-500 disabled:bg-slate-50"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">Initial Password</label>
+                    <input
+                      type="password"
+                      required
+                      minLength={8}
+                      maxLength={128}
+                      autoComplete="new-password"
+                      value={newLinkProfile.password}
+                      onChange={(e) => setNewLinkProfile({ ...newLinkProfile, password: e.target.value })}
+                      disabled={linkStudentLoading}
+                      className="w-full px-3.5 py-2 text-sm border border-slate-200 rounded-xl outline-none focus:border-indigo-500 disabled:bg-slate-50"
+                    />
+                    <p className="mt-1 text-[11px] text-slate-500">Use a unique temporary password and share it securely.</p>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">Confirm Initial Password</label>
+                    <input
+                      type="password"
+                      required
+                      minLength={8}
+                      maxLength={128}
+                      autoComplete="new-password"
+                      value={newLinkProfile.confirmPassword}
+                      onChange={(e) => setNewLinkProfile({ ...newLinkProfile, confirmPassword: e.target.value })}
+                      disabled={linkStudentLoading}
+                      className="w-full px-3.5 py-2 text-sm border border-slate-200 rounded-xl outline-none focus:border-indigo-500 disabled:bg-slate-50"
+                    />
+                  </div>
+                </>
+              )}
+
+              <div className="pt-1 flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (linkStudentLoading) return;
+                    setLinkingStudent(null);
+                    setLinkingAccountMode('existing');
+                    setLinkingProfileId('');
+                    setNewLinkProfile({ email: '', password: '', confirmPassword: '' });
+                  }}
+                  disabled={linkStudentLoading}
+                  className="px-4 py-2 rounded-xl text-xs font-bold text-slate-600 hover:bg-slate-100 disabled:opacity-50 cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={linkStudentLoading || (linkingAccountMode === 'existing' && availableStudentProfiles.length === 0)}
+                  className="px-5 py-2 rounded-xl text-xs font-bold bg-indigo-600 hover:bg-indigo-700 text-white shadow-sm disabled:opacity-50 cursor-pointer"
+                >
+                  {linkStudentLoading ? 'Saving…' : linkingAccountMode === 'create' ? 'Create & Link Account' : 'Link Account'}
                 </button>
               </div>
             </form>
