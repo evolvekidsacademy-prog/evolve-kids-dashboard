@@ -26,7 +26,7 @@ Apply `migrations/20261129170000_restore_student_table_privileges.sql` after the
    - `JAAS_API_KEY_ID`: only the key ID associated with the uploaded public key; the token service adds the App ID prefix.
    - `JAAS_PRIVATE_KEY`: the matching private RSA key, including its PEM header and footer. Newlines may be entered literally or as `\n`.
    - `SUPABASE_URL` and `SUPABASE_ANON_KEY`: the same project URL and public anon key used by the dashboard. These are used by the token function to verify the signed-in user and role.
-   - `SUPABASE_SERVICE_ROLE_KEY`: the Supabase service-role key used only by the protected staff-account API. Never expose it in a `VITE_` variable or client-side code.
+   - `SUPABASE_SERVICE_ROLE_KEY`: the Supabase service-role/secret key used only by protected server-side account APIs for staff and students. Never expose it in a `VITE_` variable or client-side code.
    - Keep the existing `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` variables for the browser app.
 3. Apply all migrations above in timestamp order using the Supabase CLI or the Supabase SQL Editor. Deploying the frontend to Vercel does not apply database migrations.
 4. Redeploy after setting the environment variables. Admin, staff, and student accounts can join a shared JaaS room without a class assignment. Calls are logged; batch-based automated attendance only applies when using an assigned batch classroom.

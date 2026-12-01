@@ -29,9 +29,15 @@ export default async function handler(req, res) {
   const supabaseUrl = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
   const supabaseAnonKey = process.env.SUPABASE_ANON_KEY || process.env.VITE_SUPABASE_ANON_KEY;
   const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
-  if (!supabaseUrl || !supabaseAnonKey || !serviceRoleKey) {
-    console.error('Student profile linking configuration is incomplete.');
-    return respond(res, 503, { error: 'Student profile linking is not configured on the server.' });
+  const missingVariables = [];
+  if (!supabaseUrl) missingVariables.push('SUPABASE_URL or VITE_SUPABASE_URL');
+  if (!supabaseAnonKey) missingVariables.push('SUPABASE_ANON_KEY or VITE_SUPABASE_ANON_KEY');
+  if (!serviceRoleKey) missingVariables.push('SUPABASE_SERVICE_ROLE_KEY');
+  if (missingVariables.length) {
+    console.error(`Student profile linking configuration is incomplete: ${missingVariables.join(', ')}.`);
+    return respond(res, 503, {
+      error: `Student profile linking is missing server environment variable(s): ${missingVariables.join(', ')}.`
+    });
   }
 
   const userClient = createClient(supabaseUrl, supabaseAnonKey, {
