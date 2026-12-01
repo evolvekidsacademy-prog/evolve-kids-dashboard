@@ -45,6 +45,11 @@ const normalizeRole = (role) => {
   return ['admin', 'staff', 'student'].includes(normalized) ? normalized : null;
 };
 
+const getCallLogDisplayName = (batchName) =>
+  typeof batchName === 'string' && batchName.trim().toLowerCase() === 'direct jaas test'
+    ? 'Direct Call'
+    : batchName;
+
 const getCurrentTimestamp = () => Date.now();
 
 const toLocalDateString = (date) =>
@@ -2658,7 +2663,7 @@ export default function App() {
                           )}
                           <td className="py-3 px-4">
                             <div className="font-bold text-slate-800">
-                              {log.batchName === 'Direct JaaS Test' ? 'Direct Call' : log.batchName}
+                              {getCallLogDisplayName(log.batchName)}
                             </div>
                             <div className="text-[11px] font-mono text-slate-400">{log.roomCode}</div>
                           </td>
@@ -3458,7 +3463,7 @@ export default function App() {
                             <td className="py-3.5 px-4 uppercase font-bold text-slate-600">{log.participantRole}</td>
                           )}
                           <td className="py-3.5 px-4 font-semibold text-slate-800">
-                            {log.batchName === 'Direct JaaS Test' ? 'Direct Call' : log.batchName}
+                            {getCallLogDisplayName(log.batchName)}
                           </td>
                           <td className="py-3.5 px-4 text-slate-600">{log.sessionDate}</td>
                           <td className="py-3.5 px-4 text-slate-600">
