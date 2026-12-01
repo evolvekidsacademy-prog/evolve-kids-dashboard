@@ -116,7 +116,8 @@ export default async function handler(req, res) {
     return respond(res, 500, {
       error: cleanupError
         ? 'The account was created, but its student profile could not be saved or cleaned up. Contact an administrator before retrying.'
-        : 'The student profile could not be saved; the incomplete account was removed.'
+        : 'The student profile could not be saved; the incomplete account was removed.',
+      diagnosticCode: studentProfileError.code || 'UNKNOWN'
     });
   }
 

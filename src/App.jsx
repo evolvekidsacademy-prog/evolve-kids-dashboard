@@ -2611,7 +2611,9 @@ export default function App() {
                             </td>
                           )}
                           <td className="py-3 px-4">
-                            <div className="font-bold text-slate-800">{log.batchName}</div>
+                            <div className="font-bold text-slate-800">
+                              {log.batchName === 'Direct JaaS Test' ? 'Direct Call' : log.batchName}
+                            </div>
                             <div className="text-[11px] font-mono text-slate-400">{log.roomCode}</div>
                           </td>
                           <td className="py-3 px-4 font-semibold text-slate-700">{log.sessionDate}</td>
@@ -3396,7 +3398,9 @@ export default function App() {
                           {currentRole === 'admin' && (
                             <td className="py-3.5 px-4 uppercase font-bold text-slate-600">{log.participantRole}</td>
                           )}
-                          <td className="py-3.5 px-4 font-semibold text-slate-800">{log.batchName}</td>
+                          <td className="py-3.5 px-4 font-semibold text-slate-800">
+                            {log.batchName === 'Direct JaaS Test' ? 'Direct Call' : log.batchName}
+                          </td>
                           <td className="py-3.5 px-4 text-slate-600">{log.sessionDate}</td>
                           <td className="py-3.5 px-4 text-slate-600">
                             {log.startedAt} – {log.endedAt}

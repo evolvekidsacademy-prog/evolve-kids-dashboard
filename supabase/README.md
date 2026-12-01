@@ -18,6 +18,10 @@ Apply `migrations/20261126173500_class_session_log_privileges.sql` after that mi
 
 Apply `migrations/20261129170000_restore_student_table_privileges.sql` after the academy data access migration. It restores the `authenticated` role's student read and enrollment privileges, as well as the existing limited progress/fee update privileges. The academy data access migration's row-level security policies still control which student records each role can access or insert.
 
+Apply `migrations/20261201120700_student_admin_api_privileges.sql` after that migration. It grants the server-only `service_role` only the profile and student-table privileges required by the protected staff/student account APIs; it does not expand browser-role permissions.
+
+Apply `migrations/20261201121500_grant_profile_id_update_service_role.sql` after that migration. It grants `service_role` permission to update the profile conflict key used by Auth-trigger-compatible profile upserts.
+
 ## JaaS and Vercel setup
 
 1. In the [8x8 JaaS console](https://jaas.8x8.vc/), create an App. Generate an **unencrypted 4096-bit RSA** key pair as described in the [JaaS API key guide](https://developer.8x8.com/jaas/docs/api-keys-generate-add), upload its public key to that App, and record the Key ID JaaS gives you. Keep the matching private key for Vercel only. See the [JaaS JWT requirements](https://developer.8x8.com/jaas/docs/api-keys-jwt) and [IFrame API integration](https://developer.8x8.com/jaas/docs/iframe-api-integration).
