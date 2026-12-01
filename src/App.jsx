@@ -734,6 +734,7 @@ export default function App() {
   const [staffCreateLoading, setStaffCreateLoading] = useState(false);
   const [studentAccountCreateLoading, setStudentAccountCreateLoading] = useState(false);
   const [linkStudentLoading, setLinkStudentLoading] = useState(false);
+  const [removingStudentId, setRemovingStudentId] = useState(null);
   const [linkingStudent, setLinkingStudent] = useState(null);
   const [linkingAccountMode, setLinkingAccountMode] = useState('existing');
   const [linkingProfileId, setLinkingProfileId] = useState('');
@@ -1930,6 +1931,51 @@ export default function App() {
     }
   };
 
+  const handleRemoveStudent = async (student) => {
+    if (currentRole !== 'admin' || !session?.access_token || !supabase) {
+      triggerToast('Only an administrator can permanently remove a student.');
+      return;
+    }
+
+    const confirmed = window.confirm(
+      `Permanently remove ${student.name}, their login/profile, and all associated attendance, payment, and call history? This cannot be undone.`
+    );
+    if (!confirmed) return;
+
+    setRemovingStudentId(student.id);
+    try {
+      const response = await fetch('/api/admin-remove-student', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${session.access_token}`,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({ studentId: student.id })
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        await loadAcademyData(currentRole, profile, session.user.id);
+        throw new Error(result.error || `Student removal failed (HTTP ${response.status}).`);
+      }
+
+      setStudents((prev) => prev.filter((entry) => entry.id !== student.id));
+      if (student.userId) {
+        setProfilesList((prev) => prev.filter((entry) => entry.id !== student.userId));
+        setCallLogs((prev) => prev.filter((entry) => entry.userId !== student.userId));
+      }
+      setTodayAttendance((prev) => {
+        const next = { ...prev };
+        delete next[student.id];
+        return next;
+      });
+      triggerToast(`${student.name} and associated records were permanently removed.`);
+    } catch (error) {
+      triggerToast(`Unable to remove student: ${error instanceof Error ? error.message : 'Unexpected server error.'}`);
+    } finally {
+      setRemovingStudentId(null);
+    }
+  };
+
   const resetNewStaff = () => setNewStaff({ fullName: '', email: '', password: '', confirmPassword: '' });
 
   const closeAddStaffModal = () => {
@@ -2933,6 +2979,7 @@ export default function App() {
                       <th className="py-3.5 px-4">Session Progress</th>
                       {currentRole === 'admin' && <th className="py-3.5 px-4">Fee Status</th>}
                       {currentRole === 'admin' && <th className="py-3.5 px-4">Login Account</th>}
+                      {currentRole === 'admin' && <th className="py-3.5 px-4 text-right">Action</th>}
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 text-sm">
@@ -3018,12 +3065,24 @@ export default function App() {
                               )}
                             </td>
                           )}
+                          {currentRole === 'admin' && (
+                            <td className="py-3.5 px-4 text-right">
+                              <button
+                                type="button"
+                                onClick={() => handleRemoveStudent(stu)}
+                                disabled={removingStudentId === stu.id}
+                                className="rounded-lg border border-rose-200 px-3 py-1.5 text-xs font-bold text-rose-700 hover:bg-rose-50 disabled:opacity-50 cursor-pointer"
+                              >
+                                {removingStudentId === stu.id ? 'Removing…' : 'Remove'}
+                              </button>
+                            </td>
+                          )}
                         </tr>
                       );
                     })}
                     {filteredStudents.length === 0 && (
                       <tr>
-                        <td colSpan={currentRole === 'admin' ? 6 : 4} className="py-8 text-center text-sm text-slate-500">
+                        <td colSpan={currentRole === 'admin' ? 7 : 4} className="py-8 text-center text-sm text-slate-500">
                           No assigned students match these filters.
                         </td>
                       </tr>
