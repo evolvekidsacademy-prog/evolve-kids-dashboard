@@ -58,8 +58,14 @@ export default async function handler(req, res) {
     .eq('id', userResult.user.id)
     .maybeSingle();
   if (callerProfileError) {
-    console.error('Unable to verify student linker role:', callerProfileError.message);
-    return respond(res, 500, { error: 'Unable to verify administrator permissions.' });
+    console.error('Unable to verify student linker role:', {
+      code: callerProfileError.code,
+      message: callerProfileError.message
+    });
+    return respond(res, 500, {
+      error: 'Unable to verify administrator permissions. Check that SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY belong to the same project and that the key is the server-side service-role key.',
+      diagnosticCode: callerProfileError.code || 'UNKNOWN'
+    });
   }
   if (typeof callerProfile?.role !== 'string' || callerProfile.role.trim().toLowerCase() !== 'admin') {
     return respond(res, 403, { error: 'Only administrators can link student accounts.' });

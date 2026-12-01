@@ -62,8 +62,14 @@ export default async function handler(req, res) {
     .eq('id', userResult.user.id)
     .maybeSingle();
   if (profileError) {
-    console.error('Unable to verify staff creator role:', profileError.message);
-    return respond(res, 500, { error: 'Unable to verify administrator permissions.' });
+    console.error('Unable to verify staff creator role:', {
+      code: profileError.code,
+      message: profileError.message
+    });
+    return respond(res, 500, {
+      error: 'Unable to verify administrator permissions. Check that SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY belong to the same project and that the key is the server-side service-role key.',
+      diagnosticCode: profileError.code || 'UNKNOWN'
+    });
   }
   const callerRole = typeof callerProfile?.role === 'string' ? callerProfile.role.trim().toLowerCase() : '';
   if (callerRole !== 'admin') {
