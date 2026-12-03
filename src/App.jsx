@@ -99,24 +99,6 @@ function InteractiveSoroban() {
     setEarthBeads(Array(ROD_COUNT).fill(0));
   };
 
-  const totalValue = useMemo(() => {
-    let scaledValue = 0n;
-    for (let i = 0; i < ROD_COUNT; i++) {
-      const digit = (heavenBeads[i] ? 5 : 0) + earthBeads[i];
-      scaledValue += BigInt(digit) * (10n ** BigInt(ROD_COUNT - 1 - i));
-    }
-    const decimalScale = 10n ** BigInt(CENTER_ROD_INDEX);
-    const integerPart = (scaledValue / decimalScale).toLocaleString('en-IN');
-    const decimalPart = scaledValue % decimalScale;
-    if (decimalPart === 0n) return integerPart;
-
-    const decimalDigits = decimalPart
-      .toString()
-      .padStart(CENTER_ROD_INDEX, '0')
-      .replace(/0+$/, '');
-    return `${integerPart}.${decimalDigits}`;
-  }, [heavenBeads, earthBeads, CENTER_ROD_INDEX]);
-
   const integerPlaceLabels = ['1', '10', '100', '1K', '10K', '100K', '1M', '10M', '100M'];
   const placeLabels = Array.from({ length: ROD_COUNT }, (_, rodIdx) => {
     const power = CENTER_ROD_INDEX - rodIdx;
@@ -143,12 +125,6 @@ function InteractiveSoroban() {
         </div>
 
         <div className="flex items-center gap-3">
-          <div className="bg-slate-950 border border-slate-700 px-4 py-1.5 rounded-xl flex items-center gap-3">
-            <span className="text-[11px] uppercase tracking-wider text-slate-400 font-semibold">Readout</span>
-            <span className="font-mono text-xl font-extrabold text-amber-400 tracking-wider">
-              {totalValue}
-            </span>
-          </div>
           <button
             type="button"
             onClick={() => setShowPlaceValues(!showPlaceValues)}
@@ -725,6 +701,10 @@ export default function App() {
   const [toast, setToast] = useState(null);
   const [dataLoading, setDataLoading] = useState(false);
   const [isUsingLiveDb, setIsUsingLiveDb] = useState(false);
+  const [monthlySessionProgress, setMonthlySessionProgress] = useState(null);
+  const [currentAttendanceMonth, setCurrentAttendanceMonth] = useState(
+    () => toLocalDateString(new Date()).slice(0, 7)
+  );
 
   // Core Academy Data State
   const [staff, setStaff] = useState([]);
@@ -1163,6 +1143,59 @@ export default function App() {
     if (currentRole === 'student') return students.filter((student) => student.userId === session.user.id);
     return [];
   }, [currentRole, session, students]);
+
+  useEffect(() => {
+    const intervalId = window.setInterval(() => {
+      const month = toLocalDateString(new Date()).slice(0, 7);
+      setCurrentAttendanceMonth((current) => (current === month ? current : month));
+    }, 60_000);
+    return () => window.clearInterval(intervalId);
+  }, []);
+
+  useEffect(() => {
+    const student = currentRole === 'student' ? roleStudents[0] : null;
+    if (!supabase || !isUsingLiveDb || !student) return undefined;
+
+    let active = true;
+
+    const [year, month] = currentAttendanceMonth.split('-').map(Number);
+    const monthStart = `${currentAttendanceMonth}-01`;
+    const nextMonthStart = toLocalDateString(new Date(year, month, 1));
+    const loadMonthlyAttendance = async () => {
+      try {
+        const { data, error } = await supabase
+          .from('attendance')
+          .select('status')
+          .eq('student_id', student.id)
+          .gte('session_date', monthStart)
+          .lt('session_date', nextMonthStart);
+        if (error) throw error;
+        if (active) {
+          const count = (data || []).filter((record) =>
+            ['present', 'late'].includes(String(record.status).toLowerCase())
+          ).length;
+          setMonthlySessionProgress({ studentId: student.id, month: currentAttendanceMonth, count });
+        }
+      } catch (error) {
+        if (active) {
+          setMonthlySessionProgress({ studentId: student.id, month: currentAttendanceMonth, count: null });
+          triggerToast(`Unable to load this month's completed sessions: ${error instanceof Error ? error.message : 'Unexpected database error.'}`);
+        }
+      }
+    };
+
+    loadMonthlyAttendance();
+    return () => {
+      active = false;
+    };
+  }, [currentAttendanceMonth, currentRole, isUsingLiveDb, roleStudents, triggerToast]);
+
+  const monthlySessionCount =
+    isUsingLiveDb &&
+    monthlySessionProgress?.studentId === roleStudents[0]?.id &&
+    monthlySessionProgress?.month === currentAttendanceMonth
+      ? monthlySessionProgress.count
+      : null;
 
   const linkedStudentUserIds = useMemo(
     () => new Set(students.map((student) => student.userId).filter(Boolean)),
@@ -2402,10 +2435,10 @@ export default function App() {
                   </div>
                   <div className="text-3xl font-extrabold text-slate-900">
                     {roleStudents[0]
-                      ? `${roleStudents[0].sessionsCompleted}${roleStudents[0].totalCycleSessions ? ` / ${roleStudents[0].totalCycleSessions}` : ''}`
+                      ? `${monthlySessionCount == null ? '—' : monthlySessionCount} / 8`
                       : 'No enrollment'}
                   </div>
-                  <p className="text-xs text-slate-500 mt-2">Sessions completed in current cycle</p>
+                  <p className="text-xs text-slate-500 mt-2">Completed sessions this month; resets on the 1st</p>
                 </div>
               )}
 
