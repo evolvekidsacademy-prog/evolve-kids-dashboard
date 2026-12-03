@@ -55,6 +55,14 @@ const getCurrentTimestamp = () => Date.now();
 const toLocalDateString = (date) =>
   `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
 
+const getSessionMonthKey = (sessionDate) => {
+  if (typeof sessionDate !== 'string' || !sessionDate.trim()) return '';
+  const isoDate = sessionDate.match(/^(\d{4}-\d{2}-\d{2})/);
+  if (isoDate) return isoDate[1].slice(0, 7);
+  const parsedDate = new Date(sessionDate);
+  return Number.isNaN(parsedDate.getTime()) ? '' : toLocalDateString(parsedDate).slice(0, 7);
+};
+
 function formatDuration(totalSeconds) {
   const secs = Math.max(0, Math.floor(Number(totalSeconds) || 0));
   const hrs = Math.floor(secs / 3600);
@@ -701,7 +709,6 @@ export default function App() {
   const [toast, setToast] = useState(null);
   const [dataLoading, setDataLoading] = useState(false);
   const [isUsingLiveDb, setIsUsingLiveDb] = useState(false);
-  const [monthlySessionProgress, setMonthlySessionProgress] = useState(null);
   const [currentAttendanceMonth, setCurrentAttendanceMonth] = useState(
     () => toLocalDateString(new Date()).slice(0, 7)
   );
@@ -1152,50 +1159,15 @@ export default function App() {
     return () => window.clearInterval(intervalId);
   }, []);
 
-  useEffect(() => {
-    const student = currentRole === 'student' ? roleStudents[0] : null;
-    if (!supabase || !isUsingLiveDb || !student) return undefined;
-
-    let active = true;
-
-    const [year, month] = currentAttendanceMonth.split('-').map(Number);
-    const monthStart = `${currentAttendanceMonth}-01`;
-    const nextMonthStart = toLocalDateString(new Date(year, month, 1));
-    const loadMonthlyAttendance = async () => {
-      try {
-        const { data, error } = await supabase
-          .from('attendance')
-          .select('status')
-          .eq('student_id', student.id)
-          .gte('session_date', monthStart)
-          .lt('session_date', nextMonthStart);
-        if (error) throw error;
-        if (active) {
-          const count = (data || []).filter((record) =>
-            ['present', 'late'].includes(String(record.status).toLowerCase())
-          ).length;
-          setMonthlySessionProgress({ studentId: student.id, month: currentAttendanceMonth, count });
-        }
-      } catch (error) {
-        if (active) {
-          setMonthlySessionProgress({ studentId: student.id, month: currentAttendanceMonth, count: null });
-          triggerToast(`Unable to load this month's completed sessions: ${error instanceof Error ? error.message : 'Unexpected database error.'}`);
-        }
-      }
-    };
-
-    loadMonthlyAttendance();
-    return () => {
-      active = false;
-    };
-  }, [currentAttendanceMonth, currentRole, isUsingLiveDb, roleStudents, triggerToast]);
-
-  const monthlySessionCount =
-    isUsingLiveDb &&
-    monthlySessionProgress?.studentId === roleStudents[0]?.id &&
-    monthlySessionProgress?.month === currentAttendanceMonth
-      ? monthlySessionProgress.count
-      : null;
+  const monthlySessionCount = useMemo(() => {
+    if (currentRole !== 'student') return null;
+    return callLogs.filter((log) =>
+      log.userId === session?.user?.id &&
+      log.participantRole === 'student' &&
+      log.batchId &&
+      getSessionMonthKey(log.sessionDate) === currentAttendanceMonth
+    ).length;
+  }, [callLogs, currentAttendanceMonth, currentRole, session]);
 
   const linkedStudentUserIds = useMemo(
     () => new Set(students.map((student) => student.userId).filter(Boolean)),
