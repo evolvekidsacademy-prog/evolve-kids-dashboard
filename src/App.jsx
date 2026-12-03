@@ -608,9 +608,7 @@ function AuthGateScreen({ authError, authLoading, onSignIn, onSignUp }) {
       <div className="bg-white rounded-3xl max-w-lg w-full p-6 sm:p-8 shadow-2xl border border-slate-200">
         <div className="mb-6 flex items-center justify-between gap-3">
           <div className="flex items-center gap-3">
-            <div className="w-12 h-12 rounded-2xl bg-gradient-to-tr from-amber-400 via-teal-400 to-indigo-500 flex items-center justify-center font-black text-slate-950 text-xl shadow">
-              EK
-            </div>
+            <img src="/evolvekids-logo.png" alt="Evolve Kids logo" className="h-14 w-14 shrink-0 rounded-xl object-contain" />
             <div>
               <h1 className="text-xl font-extrabold text-slate-900 tracking-tight">EVOLVE KIDS</h1>
               <p className="text-xs font-medium text-teal-700">Abacus Academy & Online Classroom Portal</p>
@@ -2447,9 +2445,7 @@ export default function App() {
       {/* Mobile Header */}
       <div className="lg:hidden bg-indigo-950 text-white px-4 py-3 flex items-center justify-between sticky top-0 z-30 shadow-md">
         <div className="flex items-center gap-2.5">
-          <div className="w-9 h-9 rounded-xl bg-gradient-to-tr from-amber-400 via-teal-400 to-indigo-500 flex items-center justify-center font-black text-slate-950 text-lg shadow">
-            EK
-          </div>
+          <img src="/evolvekids-logo.png" alt="Evolve Kids logo" className="h-9 w-9 shrink-0 rounded-lg bg-white object-contain" />
           <div>
             <div className="font-bold text-sm tracking-wide">EVOLVE KIDS</div>
             <div className="text-[11px] text-indigo-300 uppercase">{currentRole} Access</div>
@@ -2471,9 +2467,7 @@ export default function App() {
         } lg:flex lg:flex-col lg:w-68 lg:shrink-0 bg-indigo-950 text-slate-100 border-r border-indigo-900/80 lg:min-h-screen sticky top-0 z-20`}
       >
         <div className="p-5 border-b border-indigo-900/80 hidden lg:flex items-center gap-3">
-          <div className="w-10 h-10 rounded-xl bg-gradient-to-tr from-amber-400 via-teal-400 to-indigo-400 flex items-center justify-center font-black text-slate-950 text-lg shadow-lg">
-            EK
-          </div>
+          <img src="/evolvekids-logo.png" alt="Evolve Kids logo" className="h-10 w-10 shrink-0 rounded-lg bg-white object-contain" />
           <div>
             <h1 className="font-extrabold text-base tracking-wider text-white">EVOLVE KIDS</h1>
             <p className="text-xs text-teal-300 font-medium capitalize">{currentRole} Portal</p>
