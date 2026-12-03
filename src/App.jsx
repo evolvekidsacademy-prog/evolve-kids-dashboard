@@ -71,6 +71,21 @@ const getMonthlyCompletedSessionCount = (logs, userId, month) =>
     getSessionMonthKey(log.sessionDate) === month
   ).length;
 
+const PAYMENT_EVIDENCE_BUCKET = 'payment-evidence';
+const MAX_PAYMENT_EVIDENCE_BYTES = 5 * 1024 * 1024;
+
+const mapPaymentRecord = (payment) => ({
+  id: payment.id,
+  studentId: payment.student_id,
+  trainerId: payment.trainer_id || null,
+  amount: Number(payment.amount) || 0,
+  status: payment.status || '',
+  paidDate: payment.paid_date || '',
+  paymentMonth: payment.payment_month ? payment.payment_month.slice(0, 7) : '',
+  evidencePath: payment.evidence_path || '',
+  submittedBy: payment.submitted_by || null
+});
+
 function formatDuration(totalSeconds) {
   const secs = Math.max(0, Math.floor(Number(totalSeconds) || 0));
   const hrs = Math.floor(secs / 3600);
@@ -729,6 +744,7 @@ export default function App() {
   const [students, setStudents] = useState([]);
   const [batches, setBatches] = useState([]);
   const [callLogs, setCallLogs] = useState([]);
+  const [paymentRecords, setPaymentRecords] = useState([]);
   const [adminCallRoleFilter, setAdminCallRoleFilter] = useState('All');
 
   // Classroom & JaaS State
@@ -755,6 +771,15 @@ export default function App() {
   const [levelFilter, setLevelFilter] = useState('All');
   const [trainerFilter, setTrainerFilter] = useState('All');
   const [feeFilter, setFeeFilter] = useState('All');
+  const [paymentSubmissionMonth, setPaymentSubmissionMonth] = useState(
+    () => toLocalDateString(new Date()).slice(0, 7)
+  );
+  const [paymentSubmissionAmount, setPaymentSubmissionAmount] = useState('');
+  const [paymentPaidDate, setPaymentPaidDate] = useState(() => toLocalDateString(new Date()));
+  const [paymentEvidenceFile, setPaymentEvidenceFile] = useState(null);
+  const [paymentSubmissionLoading, setPaymentSubmissionLoading] = useState(false);
+  const [reviewingPaymentId, setReviewingPaymentId] = useState(null);
+  const [paymentEvidencePreview, setPaymentEvidencePreview] = useState(null);
 
   const [showAddStudentModal, setShowAddStudentModal] = useState(false);
   const [showAddStaffModal, setShowAddStaffModal] = useState(false);
@@ -840,6 +865,7 @@ export default function App() {
     setStudents([]);
     setBatches([]);
     setCallLogs([]);
+    setPaymentRecords([]);
     setTodayAttendance({});
     setAttendanceReady(false);
     try {
@@ -853,7 +879,7 @@ export default function App() {
       if (roleToFetch === 'staff') studentsQuery = studentsQuery.eq('trainer_id', userId);
       if (roleToFetch === 'student') studentsQuery = studentsQuery.eq('user_id', userId);
 
-      const [studentsRes, adminProfilesRes, callLogsRes] = await Promise.all([
+      const [studentsRes, adminProfilesRes, callLogsRes, paymentRecordsRes] = await Promise.all([
         studentsQuery,
         roleToFetch === 'admin'
           ? supabase.from('profiles').select('id, email, full_name, role').order('created_at', { ascending: true })
@@ -861,7 +887,10 @@ export default function App() {
         (roleToFetch === 'admin'
           ? supabase.from('class_sessions').select('*')
           : supabase.from('class_sessions').select('*').eq('user_id', userId)
-        ).order('created_at', { ascending: false })
+        ).order('created_at', { ascending: false }),
+        ['admin', 'student'].includes(roleToFetch)
+          ? supabase.from('payments').select('*').order('paid_date', { ascending: false })
+          : Promise.resolve({ data: null, error: null })
       ]);
 
       const loadedStudents = studentsRes.error ? [] : studentsRes.data || [];
@@ -886,12 +915,14 @@ export default function App() {
       if (studentsRes.error) loadErrors.push(`students: ${studentsRes.error.message}`);
       if (profilesRes.error) loadErrors.push(`profiles: ${profilesRes.error.message}`);
       if (callLogsRes.error) loadErrors.push(`call logs: ${callLogsRes.error.message}`);
+      if (paymentRecordsRes.error) loadErrors.push(`payment records: ${paymentRecordsRes.error.message}`);
       if (loadErrors.length) {
         triggerToast(`Some dashboard data could not be loaded: ${loadErrors.join('; ')}`);
       }
 
       const loadedBatches = batchesRes.error ? [] : batchesRes.data || [];
       const loadedCallLogs = callLogsRes.error ? [] : callLogsRes.data || [];
+      const loadedPaymentRecords = paymentRecordsRes.error ? [] : paymentRecordsRes.data || [];
 
       setBatches(
         loadedBatches.map((batch) => ({
@@ -961,6 +992,7 @@ export default function App() {
           durationSeconds: Number(call.duration_seconds) || 0
         }))
       );
+      setPaymentRecords(loadedPaymentRecords.map(mapPaymentRecord));
 
       setIsUsingLiveDb(!batchesRes.error && (roleToFetch !== 'student' || !studentsRes.error));
     } catch (error) {
@@ -1737,6 +1769,164 @@ export default function App() {
       return;
     }
     triggerToast('Payment recorded.');
+  };
+
+  const handleStudentPaymentSubmit = async (event) => {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const student = roleStudents[0];
+    if (currentRole !== 'student' || !student || !session?.user?.id || !supabase || !isUsingLiveDb) {
+      triggerToast('A connected student account with an enrollment is required to submit fee payment.');
+      return;
+    }
+
+    const [paymentYear, paymentMonth] = paymentSubmissionMonth.split('-').map(Number);
+    if (!/^\d{4}-\d{2}$/.test(paymentSubmissionMonth) || paymentMonth < 1 || paymentMonth > 12 || !paymentYear) {
+      triggerToast('Select a valid payment month.');
+      return;
+    }
+
+    const amount = Number(paymentSubmissionAmount);
+    if (!Number.isFinite(amount) || amount <= 0) {
+      triggerToast('Enter an amount greater than zero.');
+      return;
+    }
+
+    const parsedPaidDate = new Date(`${paymentPaidDate}T00:00:00`);
+    if (
+      !/^\d{4}-\d{2}-\d{2}$/.test(paymentPaidDate) ||
+      Number.isNaN(parsedPaidDate.getTime()) ||
+      toLocalDateString(parsedPaidDate) !== paymentPaidDate
+    ) {
+      triggerToast('Select a valid payment date.');
+      return;
+    }
+
+    if (!paymentEvidenceFile || paymentEvidenceFile.type !== 'image/jpeg') {
+      triggerToast('Attach a JPEG image as payment evidence.');
+      return;
+    }
+    if (paymentEvidenceFile.size > MAX_PAYMENT_EVIDENCE_BYTES) {
+      triggerToast('The JPEG evidence must be 5 MB or smaller.');
+      return;
+    }
+
+    const randomBytes = new Uint8Array(16);
+    window.crypto.getRandomValues(randomBytes);
+    const fileId = Array.from(randomBytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
+    const evidencePath = `${session.user.id}/${student.id}/${paymentSubmissionMonth}/${fileId}.jpg`;
+    let uploadedEvidencePath = '';
+    setPaymentSubmissionLoading(true);
+
+    try {
+      const { error: uploadError } = await supabase.storage
+        .from(PAYMENT_EVIDENCE_BUCKET)
+        .upload(evidencePath, paymentEvidenceFile, { contentType: 'image/jpeg', upsert: false });
+      if (uploadError) throw uploadError;
+      uploadedEvidencePath = evidencePath;
+
+      const { data, error } = await supabase
+        .from('payments')
+        .insert({
+          student_id: student.id,
+          trainer_id: student.trainerId,
+          amount,
+          status: 'Pending',
+          paid_date: paymentPaidDate,
+          payment_month: `${paymentSubmissionMonth}-01`,
+          evidence_path: evidencePath,
+          submitted_by: session.user.id
+        })
+        .select('*')
+        .single();
+      if (error) throw error;
+
+      setPaymentRecords((previous) => [mapPaymentRecord(data), ...previous]);
+      setPaymentSubmissionAmount('');
+      setPaymentEvidenceFile(null);
+      form.reset();
+      triggerToast('Payment details and JPEG evidence submitted for admin review.');
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Unexpected database error.';
+      if (uploadedEvidencePath) {
+        const { error: cleanupError } = await supabase.storage
+          .from(PAYMENT_EVIDENCE_BUCKET)
+          .remove([uploadedEvidencePath]);
+        if (cleanupError) {
+          triggerToast(`Unable to save the payment report: ${message}. Evidence cleanup also failed: ${cleanupError.message}`);
+          return;
+        }
+      }
+      triggerToast(`Unable to save the payment report: ${message}`);
+    } finally {
+      setPaymentSubmissionLoading(false);
+    }
+  };
+
+  const handleConfirmStudentPayment = async (paymentId) => {
+    if (currentRole !== 'admin' || !supabase) return;
+    const payment = paymentRecords.find((record) => record.id === paymentId);
+    if (!payment || payment.status !== 'Pending') {
+      triggerToast('This payment report is no longer pending review.');
+      return;
+    }
+
+    setReviewingPaymentId(paymentId);
+    try {
+      const { data, error } = await supabase
+        .from('payments')
+        .update({ status: 'Paid' })
+        .eq('id', paymentId)
+        .eq('status', 'Pending')
+        .select('id')
+        .maybeSingle();
+      if (error) throw error;
+      if (!data) throw new Error('This payment report is no longer pending review.');
+
+      setPaymentRecords((previous) =>
+        previous.map((record) => (record.id === paymentId ? { ...record, status: 'Paid' } : record))
+      );
+      const { error: studentError } = await supabase
+        .from('students')
+        .update({ fee_status: 'Paid' })
+        .eq('id', payment.studentId);
+      if (studentError) {
+        triggerToast(`Payment confirmed, but the student fee status could not be updated: ${studentError.message}`);
+        return;
+      }
+
+      setStudents((previous) =>
+        previous.map((student) =>
+          student.id === payment.studentId ? { ...student, feeStatus: 'Paid' } : student
+        )
+      );
+      triggerToast('Student payment confirmed.');
+    } catch (error) {
+      triggerToast(`Unable to confirm the student payment: ${error instanceof Error ? error.message : 'Unexpected database error.'}`);
+    } finally {
+      setReviewingPaymentId(null);
+    }
+  };
+
+  const handleViewPaymentEvidence = async (payment) => {
+    if (!supabase || !payment.evidencePath) {
+      triggerToast('Payment evidence is unavailable.');
+      return;
+    }
+
+    try {
+      const { data, error } = await supabase.storage
+        .from(PAYMENT_EVIDENCE_BUCKET)
+        .createSignedUrl(payment.evidencePath, 300);
+      if (error) throw error;
+      if (!data?.signedUrl) throw new Error('No secure preview link was returned.');
+      setPaymentEvidencePreview({
+        url: data.signedUrl,
+        title: `${payment.paymentMonth || 'Payment'} evidence`
+      });
+    } catch (error) {
+      triggerToast(`Unable to open payment evidence: ${error instanceof Error ? error.message : 'Unexpected storage error.'}`);
+    }
   };
 
   const handleAddStudentSubmit = async (e) => {
@@ -3620,6 +3810,191 @@ export default function App() {
         {/* ===================================================================== */}
         {visibleTab === 'payments' && currentRole !== 'staff' && (
           <div className="space-y-6">
+            {currentRole === 'student' && (
+              <section className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm">
+                <div className="mb-4">
+                  <h3 className="text-base font-bold text-slate-900">Report a Fee Payment</h3>
+                  <p className="mt-1 text-xs text-slate-500">
+                    Choose the month, enter the amount paid, and attach a JPEG receipt. Your fee status stays pending until an admin reviews it.
+                  </p>
+                </div>
+                {roleStudents[0] ? (
+                  <form onSubmit={handleStudentPaymentSubmit} className="grid gap-4 sm:grid-cols-2">
+                    <div>
+                      <label htmlFor="payment-submission-month" className="mb-1 block text-xs font-bold text-slate-700">
+                        Fee month
+                      </label>
+                      <input
+                        id="payment-submission-month"
+                        type="month"
+                        required
+                        value={paymentSubmissionMonth}
+                        onChange={(event) => setPaymentSubmissionMonth(event.target.value)}
+                        className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm outline-none focus:border-indigo-500"
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor="payment-submission-amount" className="mb-1 block text-xs font-bold text-slate-700">
+                        Amount paid (₹)
+                      </label>
+                      <input
+                        id="payment-submission-amount"
+                        type="number"
+                        min="0.01"
+                        step="0.01"
+                        required
+                        value={paymentSubmissionAmount}
+                        onChange={(event) => setPaymentSubmissionAmount(event.target.value)}
+                        className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm outline-none focus:border-indigo-500"
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor="payment-paid-date" className="mb-1 block text-xs font-bold text-slate-700">
+                        Date paid
+                      </label>
+                      <input
+                        id="payment-paid-date"
+                        type="date"
+                        required
+                        value={paymentPaidDate}
+                        onChange={(event) => setPaymentPaidDate(event.target.value)}
+                        className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm outline-none focus:border-indigo-500"
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor="payment-evidence" className="mb-1 block text-xs font-bold text-slate-700">
+                        JPEG evidence (max 5 MB)
+                      </label>
+                      <input
+                        id="payment-evidence"
+                        type="file"
+                        accept="image/jpeg,.jpg,.jpeg"
+                        required
+                        onChange={(event) => setPaymentEvidenceFile(event.target.files?.[0] || null)}
+                        className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-700 file:mr-3 file:rounded-lg file:border-0 file:bg-indigo-50 file:px-3 file:py-1 file:text-xs file:font-semibold file:text-indigo-700"
+                      />
+                    </div>
+                    <div className="sm:col-span-2 flex flex-wrap items-center justify-between gap-3">
+                      <span className="text-xs text-slate-500">
+                        {paymentEvidenceFile ? paymentEvidenceFile.name : 'Only JPEG images are accepted.'}
+                      </span>
+                      <button
+                        type="submit"
+                        disabled={paymentSubmissionLoading || !isUsingLiveDb}
+                        className="rounded-xl bg-indigo-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-50"
+                      >
+                        {paymentSubmissionLoading ? 'Submitting…' : 'Submit for review'}
+                      </button>
+                    </div>
+                  </form>
+                ) : (
+                  <p className="rounded-xl bg-amber-50 p-3 text-sm text-amber-800">
+                    Your account is not linked to a student enrollment. Contact an administrator before submitting a payment.
+                  </p>
+                )}
+              </section>
+            )}
+
+            {(currentRole === 'admin' || currentRole === 'student') && (
+              <section className="overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-sm">
+                <div className="border-b border-slate-100 p-5">
+                  <h3 className="text-base font-bold text-slate-900">
+                    {currentRole === 'admin' ? 'Student Payment Submissions' : 'My Payment Submissions'}
+                  </h3>
+                  <p className="mt-1 text-xs text-slate-500">
+                    Submitted fees remain pending until an administrator verifies the evidence.
+                  </p>
+                </div>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left">
+                    <thead>
+                      <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                        {currentRole === 'admin' && <th className="px-4 py-3">Student</th>}
+                        <th className="px-4 py-3">Month</th>
+                        <th className="px-4 py-3">Amount</th>
+                        <th className="px-4 py-3">Date paid</th>
+                        <th className="px-4 py-3">Status</th>
+                        <th className="px-4 py-3">Evidence</th>
+                        {currentRole === 'admin' && <th className="px-4 py-3 text-right">Review</th>}
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 text-sm">
+                      {paymentRecords.filter((record) => record.paymentMonth).length === 0 ? (
+                        <tr>
+                          <td
+                            colSpan={currentRole === 'admin' ? 7 : 5}
+                            className="px-4 py-6 text-center text-sm text-slate-500"
+                          >
+                            No payment submissions yet.
+                          </td>
+                        </tr>
+                      ) : (
+                        paymentRecords
+                          .filter((record) => record.paymentMonth)
+                          .map((record) => (
+                            <tr key={record.id}>
+                              {currentRole === 'admin' && (
+                                <td className="px-4 py-3 font-semibold text-slate-800">
+                                  {students.find((student) => student.id === record.studentId)?.name || 'Student'}
+                                </td>
+                              )}
+                              <td className="px-4 py-3 text-slate-700">
+                                {new Date(`${record.paymentMonth}-01T00:00:00`).toLocaleDateString(undefined, {
+                                  month: 'long',
+                                  year: 'numeric'
+                                })}
+                              </td>
+                              <td className="px-4 py-3 font-semibold text-slate-800">
+                                ₹{record.amount.toLocaleString('en-IN')}
+                              </td>
+                              <td className="px-4 py-3 text-slate-600">{record.paidDate || '—'}</td>
+                              <td className="px-4 py-3">
+                                <span className={`rounded-full px-2.5 py-1 text-xs font-semibold ${
+                                  record.status === 'Paid'
+                                    ? 'bg-emerald-50 text-emerald-700'
+                                    : 'bg-amber-50 text-amber-700'
+                                }`}>
+                                  {record.status === 'Pending' ? 'Pending review' : record.status}
+                                </span>
+                              </td>
+                              <td className="px-4 py-3">
+                                {record.evidencePath ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleViewPaymentEvidence(record)}
+                                    className="text-xs font-semibold text-indigo-700 hover:text-indigo-900"
+                                  >
+                                    View JPEG
+                                  </button>
+                                ) : (
+                                  <span className="text-xs text-slate-400">No evidence</span>
+                                )}
+                              </td>
+                              {currentRole === 'admin' && (
+                                <td className="px-4 py-3 text-right">
+                                  {record.status === 'Pending' ? (
+                                    <button
+                                      type="button"
+                                      disabled={reviewingPaymentId === record.id}
+                                      onClick={() => handleConfirmStudentPayment(record.id)}
+                                      className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
+                                    >
+                                      {reviewingPaymentId === record.id ? 'Saving…' : 'Confirm paid'}
+                                    </button>
+                                  ) : (
+                                    <span className="text-xs text-slate-400">Reviewed</span>
+                                  )}
+                                </td>
+                              )}
+                            </tr>
+                          ))
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </section>
+            )}
+
             <div className="bg-white rounded-2xl border border-slate-200/80 shadow-sm overflow-hidden">
               <div className="p-5 border-b border-slate-100">
                 <h3 className="text-base font-bold text-slate-900">
@@ -3702,6 +4077,33 @@ export default function App() {
           </div>
         )}
       </main>
+
+      {paymentEvidencePreview && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-4">
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Payment evidence preview"
+            className="w-full max-w-3xl rounded-2xl bg-white p-4 shadow-2xl"
+          >
+            <div className="mb-3 flex items-center justify-between gap-3">
+              <h3 className="font-bold text-slate-900">{paymentEvidencePreview.title}</h3>
+              <button
+                type="button"
+                onClick={() => setPaymentEvidencePreview(null)}
+                className="rounded-lg px-3 py-1.5 text-sm font-semibold text-slate-600 hover:bg-slate-100"
+              >
+                Close
+              </button>
+            </div>
+            <img
+              src={paymentEvidencePreview.url}
+              alt="Uploaded fee payment evidence"
+              className="mx-auto max-h-[75vh] max-w-full rounded-lg object-contain"
+            />
+          </div>
+        </div>
+      )}
 
       {/* ===================================================================== */}
       {/* MODAL: ENROLL NEW STUDENT                                             */}

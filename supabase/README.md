@@ -24,6 +24,8 @@ Apply `migrations/20261201121500_grant_profile_id_update_service_role.sql` after
 
 Apply `migrations/20261201122000_admin_student_removal_privileges.sql` after that migration. It grants the server-only role the targeted history lookup and deletion privileges used by the admin student-removal endpoint.
 
+Apply `migrations/20261202223000_student_payment_submissions.sql` after the other migrations. It creates a private JPEG evidence bucket, lets students submit month-specific payments for admin review, and restricts payment/evidence access to the submitting student and admins.
+
 ## JaaS and Vercel setup
 
 1. In the [8x8 JaaS console](https://jaas.8x8.vc/), create an App. Generate an **unencrypted 4096-bit RSA** key pair as described in the [JaaS API key guide](https://developer.8x8.com/jaas/docs/api-keys-generate-add), upload its public key to that App, and record the Key ID JaaS gives you. Keep the matching private key for Vercel only. See the [JaaS JWT requirements](https://developer.8x8.com/jaas/docs/api-keys-jwt) and [IFrame API integration](https://developer.8x8.com/jaas/docs/iframe-api-integration).
