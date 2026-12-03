@@ -709,6 +709,8 @@ export default function App() {
   const [toast, setToast] = useState(null);
   const [dataLoading, setDataLoading] = useState(false);
   const [isUsingLiveDb, setIsUsingLiveDb] = useState(false);
+  const [monthlyAttendanceSummary, setMonthlyAttendanceSummary] = useState(null);
+  const [attendanceRefreshVersion, setAttendanceRefreshVersion] = useState(0);
   const [currentAttendanceMonth, setCurrentAttendanceMonth] = useState(
     () => toLocalDateString(new Date()).slice(0, 7)
   );
@@ -1159,6 +1161,43 @@ export default function App() {
     return () => window.clearInterval(intervalId);
   }, []);
 
+  useEffect(() => {
+    if (!supabase || !isUsingLiveDb || currentRole !== 'admin') return undefined;
+
+    let active = true;
+    const [year, month] = currentAttendanceMonth.split('-').map(Number);
+    const monthStart = `${currentAttendanceMonth}-01`;
+    const nextMonthStart = toLocalDateString(new Date(year, month, 1));
+    const loadMonthlyAttendance = async () => {
+      try {
+        const { data, error } = await supabase
+          .from('attendance')
+          .select('student_id, status')
+          .gte('session_date', monthStart)
+          .lt('session_date', nextMonthStart);
+        if (error) throw error;
+
+        const counts = (data || []).reduce((result, record) => {
+          if (['present', 'late'].includes(String(record.status).toLowerCase())) {
+            result[record.student_id] = (result[record.student_id] || 0) + 1;
+          }
+          return result;
+        }, {});
+        if (active) setMonthlyAttendanceSummary({ month: currentAttendanceMonth, counts });
+      } catch (error) {
+        if (active) {
+          setMonthlyAttendanceSummary({ month: currentAttendanceMonth, counts: null });
+          triggerToast(`Unable to load monthly session progress: ${error instanceof Error ? error.message : 'Unexpected database error.'}`);
+        }
+      }
+    };
+
+    loadMonthlyAttendance();
+    return () => {
+      active = false;
+    };
+  }, [attendanceRefreshVersion, currentAttendanceMonth, currentRole, isUsingLiveDb, triggerToast]);
+
   const monthlySessionCount = useMemo(() => {
     if (currentRole !== 'student') return null;
     return callLogs.filter((log) =>
@@ -1319,6 +1358,7 @@ export default function App() {
         }
 
         triggerToast(`Attendance automatically marked for ${student.name}.`);
+        setAttendanceRefreshVersion((version) => version + 1);
         setTodayAttendance((previous) => ({ ...previous, [student.id]: 'Present' }));
       })
       .catch((error) => {
@@ -1595,6 +1635,7 @@ export default function App() {
       return;
     }
 
+    setAttendanceRefreshVersion((version) => version + 1);
     setTodayAttendance((previous) => ({
       ...previous,
       ...Object.fromEntries(records.map((record) => [record.student_id, record.status]))
@@ -1641,6 +1682,7 @@ export default function App() {
       return;
     }
 
+    setAttendanceRefreshVersion((version) => version + 1);
     setTodayAttendance((prev) => ({ ...prev, [studentId]: status }));
     if (sessionDelta !== 0) {
       const { error: progressError } = await supabase
@@ -3018,9 +3060,22 @@ export default function App() {
                   </thead>
                   <tbody className="divide-y divide-slate-100 text-sm">
                     {filteredStudents.map((stu) => {
-                      const pct = stu.totalCycleSessions
-                        ? Math.min(100, Math.round((stu.sessionsCompleted / stu.totalCycleSessions) * 100))
+                      const monthlyCount =
+                        isUsingLiveDb &&
+                        monthlyAttendanceSummary?.month === currentAttendanceMonth &&
+                        monthlyAttendanceSummary.counts
+                          ? monthlyAttendanceSummary.counts[stu.id] || 0
+                          : null;
+                      const progressCount = currentRole === 'admin' ? monthlyCount : stu.sessionsCompleted;
+                      const progressTotal = currentRole === 'admin' ? 8 : stu.totalCycleSessions;
+                      const pct = progressTotal && progressCount != null
+                        ? Math.min(100, Math.round((progressCount / progressTotal) * 100))
                         : null;
+                      const progressLabel = currentRole === 'admin'
+                        ? `${monthlyCount == null ? '—' : monthlyCount}/8 Sessions`
+                        : stu.totalCycleSessions
+                        ? `${stu.sessionsCompleted}/${stu.totalCycleSessions} Sessions`
+                        : `${stu.sessionsCompleted} recorded`;
                       const linkedProfile = profilesList.find((userProfile) => userProfile.id === stu.userId);
                       return (
                         <tr key={stu.id} className="hover:bg-slate-50/70 transition">
@@ -3046,9 +3101,7 @@ export default function App() {
                           <td className="py-3.5 px-4">
                             <div className="flex items-center justify-between text-xs font-semibold mb-1">
                               <span>
-                                {stu.totalCycleSessions
-                                  ? `${stu.sessionsCompleted}/${stu.totalCycleSessions} Sessions`
-                                  : `${stu.sessionsCompleted} recorded`}
+                                {progressLabel}
                               </span>
                               <span className="text-slate-400">
                                 {stu.attendanceRate == null ? '' : `${stu.attendanceRate}% Att.`}
