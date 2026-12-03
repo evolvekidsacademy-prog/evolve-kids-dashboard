@@ -69,9 +69,10 @@ function formatDuration(totalSeconds) {
   return `${remSecs}s`;
 }
 
-// --- INTERACTIVE 11-ROD JAPANESE SOROBAN ABACUS COMPONENT ---
+// --- INTERACTIVE 17-ROD JAPANESE SOROBAN ABACUS COMPONENT ---
 function InteractiveSoroban() {
-  const ROD_COUNT = 11;
+  const ROD_COUNT = 17;
+  const CENTER_ROD_INDEX = Math.floor(ROD_COUNT / 2);
   const [heavenBeads, setHeavenBeads] = useState(Array(ROD_COUNT).fill(false));
   const [earthBeads, setEarthBeads] = useState(Array(ROD_COUNT).fill(0));
   const [showPlaceValues, setShowPlaceValues] = useState(true);
@@ -99,16 +100,29 @@ function InteractiveSoroban() {
   };
 
   const totalValue = useMemo(() => {
-    let sum = 0;
+    let scaledValue = 0n;
     for (let i = 0; i < ROD_COUNT; i++) {
       const digit = (heavenBeads[i] ? 5 : 0) + earthBeads[i];
-      const power = ROD_COUNT - 1 - i;
-      sum += digit * Math.pow(10, power);
+      scaledValue += BigInt(digit) * (10n ** BigInt(i));
     }
-    return sum;
-  }, [heavenBeads, earthBeads]);
+    const decimalScale = 10n ** BigInt(CENTER_ROD_INDEX);
+    const integerPart = (scaledValue / decimalScale).toLocaleString('en-IN');
+    const decimalPart = scaledValue % decimalScale;
+    if (decimalPart === 0n) return integerPart;
 
-  const placeLabels = ['10B', '1B', '100M', '10M', '1M', '100K', '10K', '1K', '100', '10', '1'];
+    const decimalDigits = decimalPart
+      .toString()
+      .padStart(CENTER_ROD_INDEX, '0')
+      .replace(/0+$/, '');
+    return `${integerPart}.${decimalDigits}`;
+  }, [heavenBeads, earthBeads, CENTER_ROD_INDEX]);
+
+  const integerPlaceLabels = ['1', '10', '100', '1K', '10K', '100K', '1M', '10M', '100M'];
+  const placeLabels = Array.from({ length: ROD_COUNT }, (_, rodIdx) => {
+    const power = rodIdx - CENTER_ROD_INDEX;
+    if (power < 0) return `0.${'0'.repeat(-power - 1)}1`;
+    return integerPlaceLabels[power];
+  });
 
   return (
     <div className="bg-slate-900 border border-slate-700/80 rounded-2xl p-4 shadow-xl text-white">
@@ -119,12 +133,12 @@ function InteractiveSoroban() {
           </div>
           <div>
             <h3 className="text-sm font-bold tracking-wide text-amber-300 flex items-center gap-2">
-              LIVE DIGITAL SOROBAN (11-ROD)
+              LIVE DIGITAL SOROBAN (17-ROD)
               <span className="text-[10px] font-medium px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
                 Interactive Abacus
               </span>
             </h3>
-            <p className="text-xs text-slate-400">Click upper (5) or lower (1) beads to demonstrate live</p>
+            <p className="text-xs text-slate-400">Click upper (5) or lower (1) beads; center rod is 1, decimals extend left</p>
           </div>
         </div>
 
@@ -132,7 +146,7 @@ function InteractiveSoroban() {
           <div className="bg-slate-950 border border-slate-700 px-4 py-1.5 rounded-xl flex items-center gap-3">
             <span className="text-[11px] uppercase tracking-wider text-slate-400 font-semibold">Readout</span>
             <span className="font-mono text-xl font-extrabold text-amber-400 tracking-wider">
-              {totalValue.toLocaleString('en-IN')}
+              {totalValue}
             </span>
           </div>
           <button
@@ -154,12 +168,13 @@ function InteractiveSoroban() {
       </div>
 
       <div className="relative bg-gradient-to-b from-amber-950 via-stone-900 to-amber-950 border-4 border-amber-700/80 rounded-xl p-3 overflow-x-auto select-none shadow-inner">
-        <div className="min-w-[540px] flex justify-between items-stretch relative">
+        <div className="min-w-[900px] flex justify-between items-stretch relative">
           {Array.from({ length: ROD_COUNT }).map((_, rodIdx) => {
             const isHeavenActive = heavenBeads[rodIdx];
             const activeEarth = earthBeads[rodIdx];
             const rodDigit = (isHeavenActive ? 5 : 0) + activeEarth;
-            const hasUnitDot = (ROD_COUNT - 1 - rodIdx) % 3 === 0;
+            const placePower = rodIdx - CENTER_ROD_INDEX;
+            const hasUnitDot = Math.abs(placePower) % 3 === 0;
 
             return (
               <div key={rodIdx} className="flex-1 flex flex-col items-center relative group">
@@ -206,7 +221,7 @@ function InteractiveSoroban() {
                 </div>
 
                 {showPlaceValues && (
-                  <div className="text-[10px] font-mono text-amber-200/70 mt-1">
+                  <div className="text-[10px] font-mono text-amber-200/70 mt-1 whitespace-nowrap">
                     {placeLabels[rodIdx]}
                   </div>
                 )}
