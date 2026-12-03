@@ -1162,7 +1162,7 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (!supabase || !isUsingLiveDb || currentRole !== 'admin') return undefined;
+    if (!supabase || !isUsingLiveDb || !['admin', 'staff'].includes(currentRole)) return undefined;
 
     let active = true;
     const [year, month] = currentAttendanceMonth.split('-').map(Number);
@@ -3066,16 +3066,12 @@ export default function App() {
                         monthlyAttendanceSummary.counts
                           ? monthlyAttendanceSummary.counts[stu.id] || 0
                           : null;
-                      const progressCount = currentRole === 'admin' ? monthlyCount : stu.sessionsCompleted;
-                      const progressTotal = currentRole === 'admin' ? 8 : stu.totalCycleSessions;
+                      const progressCount = monthlyCount;
+                      const progressTotal = 8;
                       const pct = progressTotal && progressCount != null
                         ? Math.min(100, Math.round((progressCount / progressTotal) * 100))
                         : null;
-                      const progressLabel = currentRole === 'admin'
-                        ? `${monthlyCount == null ? '—' : monthlyCount}/8 Sessions`
-                        : stu.totalCycleSessions
-                        ? `${stu.sessionsCompleted}/${stu.totalCycleSessions} Sessions`
-                        : `${stu.sessionsCompleted} recorded`;
+                      const progressLabel = `${monthlyCount == null ? '—' : monthlyCount}/8 Sessions Completed`;
                       const linkedProfile = profilesList.find((userProfile) => userProfile.id === stu.userId);
                       return (
                         <tr key={stu.id} className="hover:bg-slate-50/70 transition">
