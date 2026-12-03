@@ -103,7 +103,7 @@ function InteractiveSoroban() {
     let scaledValue = 0n;
     for (let i = 0; i < ROD_COUNT; i++) {
       const digit = (heavenBeads[i] ? 5 : 0) + earthBeads[i];
-      scaledValue += BigInt(digit) * (10n ** BigInt(i));
+      scaledValue += BigInt(digit) * (10n ** BigInt(ROD_COUNT - 1 - i));
     }
     const decimalScale = 10n ** BigInt(CENTER_ROD_INDEX);
     const integerPart = (scaledValue / decimalScale).toLocaleString('en-IN');
@@ -119,7 +119,7 @@ function InteractiveSoroban() {
 
   const integerPlaceLabels = ['1', '10', '100', '1K', '10K', '100K', '1M', '10M', '100M'];
   const placeLabels = Array.from({ length: ROD_COUNT }, (_, rodIdx) => {
-    const power = rodIdx - CENTER_ROD_INDEX;
+    const power = CENTER_ROD_INDEX - rodIdx;
     if (power < 0) return `0.${'0'.repeat(-power - 1)}1`;
     return integerPlaceLabels[power];
   });
@@ -138,7 +138,7 @@ function InteractiveSoroban() {
                 Interactive Abacus
               </span>
             </h3>
-            <p className="text-xs text-slate-400">Click upper (5) or lower (1) beads; center rod is 1, decimals extend left</p>
+            <p className="text-xs text-slate-400">Click upper (5) or lower (1) beads; center rod is 1, decimals extend right</p>
           </div>
         </div>
 
@@ -175,6 +175,7 @@ function InteractiveSoroban() {
             const rodDigit = (isHeavenActive ? 5 : 0) + activeEarth;
             const placePower = rodIdx - CENTER_ROD_INDEX;
             const hasUnitDot = Math.abs(placePower) % 3 === 0;
+            const isCenterRod = rodIdx === CENTER_ROD_INDEX;
 
             return (
               <div key={rodIdx} className="flex-1 flex flex-col items-center relative group">
@@ -189,9 +190,13 @@ function InteractiveSoroban() {
                     onClick={() => toggleHeaven(rodIdx)}
                     aria-label={`Rod ${rodIdx + 1} Heaven Bead`}
                     className={`relative z-10 w-9 h-5 rounded-full transition-all duration-150 shadow-md border cursor-pointer ${
-                      isHeavenActive
-                        ? 'translate-y-6 bg-gradient-to-b from-amber-400 to-amber-600 border-amber-200 ring-2 ring-amber-300/40'
-                        : 'translate-y-0 bg-gradient-to-b from-amber-600 to-amber-800 border-amber-500/60 hover:brightness-110'
+                      isCenterRod
+                        ? isHeavenActive
+                          ? 'translate-y-6 bg-gradient-to-b from-yellow-200 to-yellow-400 border-yellow-100 ring-2 ring-yellow-200/50'
+                          : 'translate-y-0 bg-gradient-to-b from-yellow-500 to-yellow-700 border-yellow-300/70 hover:brightness-110'
+                        : isHeavenActive
+                          ? 'translate-y-6 bg-gradient-to-b from-amber-400 to-amber-600 border-amber-200 ring-2 ring-amber-300/40'
+                          : 'translate-y-0 bg-gradient-to-b from-amber-600 to-amber-800 border-amber-500/60 hover:brightness-110'
                     }`}
                   />
                 </div>
@@ -211,9 +216,13 @@ function InteractiveSoroban() {
                         onClick={() => setEarthCount(rodIdx, beadIdx)}
                         aria-label={`Rod ${rodIdx + 1} Earth Bead ${beadIdx + 1}`}
                         className={`relative z-10 w-9 h-5 rounded-full transition-all duration-150 shadow-md border cursor-pointer ${
-                          isRaised
-                            ? '-translate-y-4 bg-gradient-to-b from-teal-400 to-teal-600 border-teal-200 ring-2 ring-teal-300/30'
-                            : 'translate-y-0 bg-gradient-to-b from-amber-600 to-amber-800 border-amber-500/60 hover:brightness-110'
+                          isCenterRod
+                            ? isRaised
+                              ? '-translate-y-4 bg-gradient-to-b from-yellow-200 to-yellow-400 border-yellow-100 ring-2 ring-yellow-200/50'
+                              : 'translate-y-0 bg-gradient-to-b from-yellow-500 to-yellow-700 border-yellow-300/70 hover:brightness-110'
+                            : isRaised
+                              ? '-translate-y-4 bg-gradient-to-b from-teal-400 to-teal-600 border-teal-200 ring-2 ring-teal-300/30'
+                              : 'translate-y-0 bg-gradient-to-b from-amber-600 to-amber-800 border-amber-500/60 hover:brightness-110'
                         }`}
                       />
                     );
