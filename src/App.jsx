@@ -63,6 +63,14 @@ const getSessionMonthKey = (sessionDate) => {
   return Number.isNaN(parsedDate.getTime()) ? '' : toLocalDateString(parsedDate).slice(0, 7);
 };
 
+const getMonthlyCompletedSessionCount = (logs, userId, month) =>
+  logs.filter((log) =>
+    log.userId === userId &&
+    log.participantRole === 'student' &&
+    log.batchId &&
+    getSessionMonthKey(log.sessionDate) === month
+  ).length;
+
 function formatDuration(totalSeconds) {
   const secs = Math.max(0, Math.floor(Number(totalSeconds) || 0));
   const hrs = Math.floor(secs / 3600);
@@ -710,6 +718,7 @@ export default function App() {
   const [dataLoading, setDataLoading] = useState(false);
   const [isUsingLiveDb, setIsUsingLiveDb] = useState(false);
   const [monthlyAttendanceSummary, setMonthlyAttendanceSummary] = useState(null);
+  const [adminMonthlySessionSummary, setAdminMonthlySessionSummary] = useState(null);
   const [attendanceRefreshVersion, setAttendanceRefreshVersion] = useState(0);
   const [currentAttendanceMonth, setCurrentAttendanceMonth] = useState(
     () => toLocalDateString(new Date()).slice(0, 7)
@@ -1200,12 +1209,7 @@ export default function App() {
 
   const monthlySessionCount = useMemo(() => {
     if (currentRole !== 'student') return null;
-    return callLogs.filter((log) =>
-      log.userId === session?.user?.id &&
-      log.participantRole === 'student' &&
-      log.batchId &&
-      getSessionMonthKey(log.sessionDate) === currentAttendanceMonth
-    ).length;
+    return getMonthlyCompletedSessionCount(callLogs, session?.user?.id, currentAttendanceMonth);
   }, [callLogs, currentAttendanceMonth, currentRole, session]);
 
   const linkedStudentUserIds = useMemo(
@@ -2135,6 +2139,50 @@ export default function App() {
   const visibleTab = navItems.some((item) => item.id === activeTab) ? activeTab : 'overview';
   const getTrainerName = (id) => staff.find((s) => s.id === id)?.name || '';
 
+  useEffect(() => {
+    if (!supabase || !isUsingLiveDb || currentRole !== 'admin' || visibleTab !== 'students') return undefined;
+
+    let active = true;
+    const [year, month] = currentAttendanceMonth.split('-').map(Number);
+    const monthStart = new Date(year, month - 1, 1).toISOString();
+    const nextMonthStart = new Date(year, month, 1).toISOString();
+    const loadStudentSessions = async () => {
+      try {
+        const { data, error } = await supabase
+          .from('class_sessions')
+          .select('user_id, batch_id, participant_role, session_date')
+          .gte('created_at', monthStart)
+          .lt('created_at', nextMonthStart);
+        if (error) throw error;
+
+        const counts = (data || []).reduce((result, log) => {
+          if (
+            log.user_id &&
+            log.batch_id &&
+            normalizeRole(log.participant_role) === 'student' &&
+            getSessionMonthKey(log.session_date) === currentAttendanceMonth
+          ) {
+            result[log.user_id] = (result[log.user_id] || 0) + 1;
+          }
+          return result;
+        }, {});
+        if (active) setAdminMonthlySessionSummary({ month: currentAttendanceMonth, counts });
+      } catch (error) {
+        if (active) {
+          setAdminMonthlySessionSummary({ month: currentAttendanceMonth, counts: null });
+          triggerToast(`Unable to refresh monthly student sessions: ${error instanceof Error ? error.message : 'Unexpected database error.'}`);
+        }
+      }
+    };
+
+    loadStudentSessions();
+    const intervalId = window.setInterval(loadStudentSessions, 60_000);
+    return () => {
+      active = false;
+      window.clearInterval(intervalId);
+    };
+  }, [currentAttendanceMonth, currentRole, isUsingLiveDb, triggerToast, visibleTab]);
+
   const currentLiveBatch = roleBatches.find((batch) => batch.id === activeBatchId) || roleBatches[0] || null;
   const liveBatchStudents = currentLiveBatch
     ? roleStudents.filter((student) => student.batchId === currentLiveBatch.id)
@@ -3060,10 +3108,17 @@ export default function App() {
                   </thead>
                   <tbody className="divide-y divide-slate-100 text-sm">
                     {filteredStudents.map((stu) => {
+                      const completedSessionCount =
+                        adminMonthlySessionSummary?.month === currentAttendanceMonth &&
+                        adminMonthlySessionSummary.counts
+                          ? adminMonthlySessionSummary.counts[stu.userId] || 0
+                          : null;
                       const monthlyCount =
-                        isUsingLiveDb &&
-                        monthlyAttendanceSummary?.month === currentAttendanceMonth &&
-                        monthlyAttendanceSummary.counts
+                        currentRole === 'admin' && stu.userId
+                          ? completedSessionCount
+                          : isUsingLiveDb &&
+                            monthlyAttendanceSummary?.month === currentAttendanceMonth &&
+                            monthlyAttendanceSummary.counts
                           ? monthlyAttendanceSummary.counts[stu.id] || 0
                           : null;
                       const progressCount = monthlyCount;
